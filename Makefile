@@ -7,7 +7,7 @@ CFLAGS  = -m32 -std=gnu11 -O2 -Wall -Wextra -ffreestanding -fno-pic -fno-pie \
 LDFLAGS = -m elf_i386 -T boot/linker.ld -z noexecstack
 
 SRCS = $(wildcard src/*.c)
-OBJS = $(SRCS:.c=.o)
+OBJS = $(SRCS:.c=.o) src/elftest_blob.o
 HDRS = $(wildcard src/*.h)
 
 .PHONY: all run run-serial run-iso clean
@@ -21,6 +21,16 @@ boot/boot.o: boot/boot.s
 
 src/%.o: src/%.c $(HDRS)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# the ELF test program, embedded into the kernel as a byte blob
+tools/elftest.o: tools/elftest.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+tools/elftest.elf: tools/elftest.o tools/elftest.ld
+	$(LD) -m elf_i386 -T tools/elftest.ld -o $@ tools/elftest.o
+
+src/elftest_blob.o: src/elftest_blob.S tools/elftest.elf
+	$(CC) -m32 -c $< -o $@
 
 kernel.elf: boot/boot.o $(OBJS) boot/linker.ld
 	$(LD) $(LDFLAGS) -o kernel.elf boot/boot.o $(OBJS)
@@ -42,4 +52,4 @@ run-iso: basicos.iso
 	qemu-system-i386 $(QEMU_FLAGS) -cdrom basicos.iso
 
 clean:
-	rm -rf boot/*.o src/*.o kernel.elf iso basicos.iso
+	rm -rf boot/*.o src/*.o kernel.elf iso basicos.iso tools/*.o tools/elftest.elf

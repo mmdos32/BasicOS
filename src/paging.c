@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 
+#include "elf.h"
 #include "paging.h"
 
 #define PAGE_SIZE   4096
@@ -27,6 +28,8 @@ void paging_init(void) {
             if (addr == 0) { page_tables[t][i] = 0; continue; }
             if (addr >= 0x100000 && addr < ro_end) flags = 1;   /* present, read-only */
             if (addr >= user_start && addr < user_end) { flags |= 4; has_user = 1; }
+            /* the ELF program region: user code + stack live here */
+            if (addr >= ELF_PROG_START && addr < ELF_PROG_END) { flags |= 4; has_user = 1; }
             page_tables[t][i] = addr | flags;
         }
         /* a user-mode access faults on a supervisor page-directory entry

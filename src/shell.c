@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "elf.h"
 #include "fs.h"
 #include "gdt.h"
 #include "heap.h"
@@ -90,7 +91,8 @@ static void cmd_help(void) {
          "  cp <src> <dst>, mv <old> <new>\n"
          "Debug:\n"
          "  crash <null|code|div|ud>   trigger a CPU exception on purpose\n"
-         "  syscall           test the syscall gate from ring 3\n");
+         "  syscall           test the syscall gate from ring 3\n"
+         "  elftest           run the embedded ELF test program in ring 3\n");
 }
 
 /* splits "first rest" in place; returns the trimmed rest */
@@ -218,6 +220,11 @@ void shell(void) {
         }
         else if (!strcmp(cmd, "syscall")) {
             int id = task_spawn(ring3_test, "ring3test");
+            if (id < 0) puts("no free task slots\n");
+            else { puts("started task "); put_uint(id); putc('\n'); }
+        }
+        else if (!strcmp(cmd, "elftest")) {
+            int id = task_spawn(elf_run_test, "elftest");
             if (id < 0) puts("no free task slots\n");
             else { puts("started task "); put_uint(id); putc('\n'); }
         }
