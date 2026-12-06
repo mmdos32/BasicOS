@@ -24,4 +24,15 @@ uint32_t elf_load(const uint8_t *blob, uint32_t len);
  * (same iret pattern as ring3_test in syscall.c). */
 void elf_run_test(void);
 
+/* load and run an ELF program stored in the filesystem (see fs.c).
+ * Prints a short reason and returns on a missing file or a bad image. */
+void elf_run_file(const char *name);
+
+/* remember the file name for the next exec task; the shell calls this
+ * before spawning, because task_spawn takes no argument. */
+void elf_set_exec_name(const char *name);
+
+/* spawnable task: run the file named by elf_set_exec_name(). */
+void elf_exec_task(void);
+
 #endif

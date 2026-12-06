@@ -21,6 +21,7 @@ file_t *fs_find(const char *name);
 /* returns 0 on success, -1 bad name, -2 out of file slots, -3 out of memory,
  * -4 no such file, -5 target already exists */
 int fs_write(const char *name, const char *text);
+int fs_write_bin(const char *name, const void *data, uint32_t len);
 int fs_remove(const char *name);
 int fs_append(const char *name, const char *text);
 int fs_copy(const char *src, const char *dst);

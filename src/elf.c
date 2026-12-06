@@ -1,10 +1,11 @@
 /* elf.c - a small ELF32 loader: parse an ET_EXEC/EM_386 image from RAM,
  * copy its PT_LOAD segments into the user program region and run it.
- * No relocations, no dynamic linking: v0.15 loads static executables only.
+ * No relocations, no dynamic linking: v0.16 loads static executables only.
  */
 #include <stdint.h>
 
 #include "elf.h"
+#include "fs.h"
 #include "io.h"
 #include "klib.h"
 #include "sched.h"
@@ -78,18 +79,9 @@ uint32_t elf_load(const uint8_t *blob, uint32_t len) {
 }
 
 /* jump to ring 3 the same way ring3_test does: an iret frame on the user
- * stack (ss/esp/eflags/cs/eip). argc is 0 for now: no argv/env in v0.15.
+ * stack (ss/esp/eflags/cs/eip). argc is 0 for now: no argv/env in v0.16.
  * The program's stack is the top of the program region. */
-void elf_run_test(void) {
-    for (int i = 0; i < MAX_TASKS; i++) {
-        if (i != cur && tasks[i].state && tasks[i].entry == elf_run_test) {
-            puts("elf test already running\n");
-            return;
-        }
-    }
-    uint32_t size = (uint32_t)(elftest_blob_end - elftest_blob_start);
-    uint32_t entry = elf_load(elftest_blob_start, size);
-    if (!entry) return;                 /* elf_load already said why */
+static void elf_run(uint32_t entry) {
     puts("elf: loaded, jumping to ring 3...\n");
     uint32_t *sp = (uint32_t *)ELF_PROG_END;   /* user stack, grows down */
     *--sp = 0x23;                        /* ss (user data, RPL 3) */
@@ -99,4 +91,51 @@ void elf_run_test(void) {
     *--sp = entry;                       /* eip */
     __asm__ volatile("mov %0, %%esp\n\tiret" :: "r"(sp) : "memory");
     __builtin_unreachable();
+}
+
+/* one program at a time in the fixed 1 MB region: elftest and exec share
+ * it, so a second load would clobber the running program's memory. */
+static int elf_busy(void) {
+    for (int i = 0; i < MAX_TASKS; i++) {
+        if (i != cur && tasks[i].state &&
+            (tasks[i].entry == elf_run_test || tasks[i].entry == elf_exec_task))
+            return 1;
+    }
+    return 0;
+}
+
+void elf_run_test(void) {
+    if (elf_busy()) { puts("elf test already running\n"); return; }
+    uint32_t size = (uint32_t)(elftest_blob_end - elftest_blob_start);
+    uint32_t entry = elf_load(elftest_blob_start, size);
+    if (!entry) return;                 /* elf_load already said why */
+    elf_run(entry);
+}
+
+/* load and run an ELF program stored in the filesystem. Prints a short
+ * reason and returns (the task then exits) when the file is missing or
+ * the image is not a valid ELF. */
+void elf_run_file(const char *name) {
+    if (elf_busy()) { puts("elf program already running\n"); return; }
+    file_t *f = fs_find(name);
+    if (!f) { puts("no such file\n"); return; }
+    uint32_t entry = elf_load((const uint8_t *)f->data, f->size);
+    if (!entry) return;                 /* elf_load already said why */
+    elf_run(entry);
+}
+
+/* the name exec was asked for: the shell copies it here before spawning,
+ * because task_spawn takes no argument and the shell's line buffer is
+ * reused as soon as the new task runs. */
+static char exec_name[NAME_LEN];
+
+void elf_set_exec_name(const char *name) {
+    int i = 0;
+    while (name[i] && i < NAME_LEN - 1) { exec_name[i] = name[i]; i++; }
+    exec_name[i] = 0;
+}
+
+/* spawnable task: run the file named by elf_set_exec_name(). */
+void elf_exec_task(void) {
+    elf_run_file(exec_name);
 }

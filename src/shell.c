@@ -92,7 +92,8 @@ static void cmd_help(void) {
          "Debug:\n"
          "  crash <null|code|div|ud>   trigger a CPU exception on purpose\n"
          "  syscall           test the syscall gate from ring 3\n"
-         "  elftest           run the embedded ELF test program in ring 3\n");
+         "  elftest           run the embedded ELF test program in ring 3\n"
+         "  exec <file>       run an ELF program from the filesystem\n");
 }
 
 /* splits "first rest" in place; returns the trimmed rest */
@@ -227,6 +228,15 @@ void shell(void) {
             int id = task_spawn(elf_run_test, "elftest");
             if (id < 0) puts("no free task slots\n");
             else { puts("started task "); put_uint(id); putc('\n'); }
+        }
+        else if (!strcmp(cmd, "exec")) {
+            if (!*arg) puts("usage: exec <file>\n");
+            else {
+                elf_set_exec_name(arg);
+                int id = task_spawn(elf_exec_task, "exec");
+                if (id < 0) puts("no free task slots\n");
+                else { puts("started task "); put_uint(id); putc('\n'); }
+            }
         }
         else if (!strcmp(cmd, "reboot")) reboot();
         else if (!strcmp(cmd, "halt")) {

@@ -15,6 +15,23 @@ file_t *fs_find(const char *name) {
     return NULL;
 }
 
+/* shared slot logic: find the file or take a free slot, store buf of len
+ * bytes there. Returns 0 on success, -2 out of file slots (buf freed). */
+static int fs_store(const char *name, char *buf, uint32_t len) {
+    file_t *f = fs_find(name);
+    if (f) {
+        kfree(f->data);
+    } else {
+        for (int i = 0; i < MAX_FILES; i++) if (!files[i].used) { f = &files[i]; break; }
+        if (!f) { kfree(buf); return -2; }
+        memcpy(f->name, name, strlen(name) + 1);
+        f->used = 1;
+    }
+    f->data = buf;
+    f->size = len;
+    return 0;
+}
+
 /* returns 0 on success, -1 bad name, -2 out of file slots, -3 out of memory */
 int fs_write(const char *name, const char *text) {
     size_t nl = strlen(name);
@@ -24,19 +41,19 @@ int fs_write(const char *name, const char *text) {
     char *buf = kmalloc(len + 1);
     if (!buf) return -3;
     memcpy(buf, text, len + 1);
+    return fs_store(name, buf, len);
+}
 
-    file_t *f = fs_find(name);
-    if (f) {
-        kfree(f->data);
-    } else {
-        for (int i = 0; i < MAX_FILES; i++) if (!files[i].used) { f = &files[i]; break; }
-        if (!f) { kfree(buf); return -2; }
-        memcpy(f->name, name, nl + 1);
-        f->used = 1;
-    }
-    f->data = buf;
-    f->size = len;
-    return 0;
+/* binary-aware write: stores len bytes verbatim, NULs included, so an ELF
+ * image keeps its exact bytes. Same error codes as fs_write. */
+int fs_write_bin(const char *name, const void *data, uint32_t len) {
+    size_t nl = strlen(name);
+    if (nl == 0 || nl >= NAME_LEN) return -1;
+
+    char *buf = kmalloc(len + 1);
+    if (!buf) return -3;
+    memcpy(buf, data, len);
+    return fs_store(name, buf, len);
 }
 
 int fs_remove(const char *name) {

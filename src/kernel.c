@@ -1,4 +1,4 @@
-/* kernel.c - BasicOS v0.15
+/* kernel.c - BasicOS v0.16
  * Entry point only: kmain and init.
  * The modular layout is now complete (part 3): keyboard in src/keyboard.c,
  * the scheduler in src/sched.c, the in-memory filesystem in src/fs.c and
@@ -9,6 +9,8 @@
  */
 #include <stdint.h>
 
+#include "elf.h"
+#include "fs.h"
 #include "gdt.h"
 #include "heap.h"
 #include "idt.h"
@@ -46,6 +48,12 @@ void kmain(uint32_t magic, struct mb_info *mbi) {
     clear_screen();
 
     puts(OS_NAME " v" OS_VERSION " booted.\n\n");
+
+    /* seed the filesystem with the embedded ELF test program, so
+     * `exec elftest` works out of the box (binary write: the image
+     * contains NUL bytes, fs_write would truncate it). */
+    (void)fs_write_bin("elftest", elftest_blob_start,
+                       (uint32_t)(elftest_blob_end - elftest_blob_start));
 
     sched_init();
     task_spawn(clock_task, "clock");
