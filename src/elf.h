@@ -12,6 +12,10 @@
 #define ELF_PROG_START 0x800000u
 #define ELF_PROG_END   0x900000u
 
+/* max arguments an exec line can carry (the shell line is 80 chars,
+ * so this is plenty); longer argument lists are truncated with a note. */
+#define ELF_MAX_ARGV 16
+
 /* the test ELF embedded in the kernel image (see elftest_blob.S) */
 extern const uint8_t elftest_blob_start[];
 extern const uint8_t elftest_blob_end[];
@@ -24,15 +28,19 @@ uint32_t elf_load(const uint8_t *blob, uint32_t len);
  * (same iret pattern as ring3_test in syscall.c). */
 void elf_run_test(void);
 
-/* load and run an ELF program stored in the filesystem (see fs.c).
- * Prints a short reason and returns on a missing file or a bad image. */
-void elf_run_file(const char *name);
+/* load and run an ELF program stored in the filesystem (see fs.c),
+ * with argc/argv placed on the program's initial stack (argv[0] is the
+ * file name). Prints a short reason and returns on a missing file or
+ * a bad image. */
+void elf_run_file(const char *name, int argc, char **argv);
 
-/* remember the file name for the next exec task; the shell calls this
- * before spawning, because task_spawn takes no argument. */
-void elf_set_exec_name(const char *name);
+/* remember the whole exec line for the next exec task; the shell calls
+ * this before spawning, because task_spawn takes no argument and the
+ * shell's line buffer is reused as soon as the new task runs. */
+void elf_set_exec_line(const char *line);
 
-/* spawnable task: run the file named by elf_set_exec_name(). */
+/* spawnable task: split the stored exec line and run the file it names
+ * with the rest of the line as its arguments. */
 void elf_exec_task(void);
 
 #endif

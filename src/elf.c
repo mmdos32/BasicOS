@@ -1,6 +1,7 @@
 /* elf.c - a small ELF32 loader: parse an ET_EXEC/EM_386 image from RAM,
  * copy its PT_LOAD segments into the user program region and run it.
- * No relocations, no dynamic linking: v0.16 loads static executables only.
+ * No relocations, no dynamic linking: v0.17 loads static executables only.
+ * Programs start with argc/argv on their initial stack (see elf_run).
  */
 #include <stdint.h>
 
@@ -78,14 +79,46 @@ uint32_t elf_load(const uint8_t *blob, uint32_t len) {
     return eh->e_entry;
 }
 
+/* one argument is copied at most this long (longer ones are cut) */
+#define ELF_MAX_ARG_LEN 64
+
 /* jump to ring 3 the same way ring3_test does: an iret frame on the user
- * stack (ss/esp/eflags/cs/eip). argc is 0 for now: no argv/env in v0.16.
- * The program's stack is the top of the program region. */
-static void elf_run(uint32_t entry) {
+ * stack (ss/esp/eflags/cs/eip). Before that, the program's initial stack
+ * is built at the top of the program region: the argument strings, then
+ * the argv pointer array (NULL-terminated), then argc, so the program
+ * starts with esp pointing at argc. The iret frame goes below that. */
+static void elf_run(uint32_t entry, int argc, char **argv) {
+    if (argc < 1 || argc > ELF_MAX_ARGV) { puts("elf: bad argc\n"); return; }
+    /* measure first: the whole stack frame must stay well above the
+     * loaded segments, which live at the bottom of the region. */
+    uint32_t total = 4 * (argc + 1) + 4;
+    for (int i = 0; i < argc; i++) {
+        uint32_t len = 0;
+        while (argv[i][len] && len < ELF_MAX_ARG_LEN - 1) len++;
+        total += len + 1;
+    }
+    if (total > 4096) { puts("elf: args too big\n"); return; }
     puts("elf: loaded, jumping to ring 3...\n");
-    uint32_t *sp = (uint32_t *)ELF_PROG_END;   /* user stack, grows down */
+    uint8_t *p = (uint8_t *)ELF_PROG_END;   /* user stack, grows down */
+    uint32_t arg_ptrs[ELF_MAX_ARGV + 1];
+    for (int i = argc - 1; i >= 0; i--) {
+        uint32_t len = 0;
+        while (argv[i][len] && len < ELF_MAX_ARG_LEN - 1) len++;
+        p -= len + 1;
+        memcpy(p, argv[i], len);
+        p[len] = 0;
+        arg_ptrs[i] = (uint32_t)p;
+    }
+    arg_ptrs[argc] = 0;
+    p = (uint8_t *)((uint32_t)p & ~3u);    /* keep the array aligned */
+    p -= 4 * (argc + 1);
+    memcpy(p, arg_ptrs, 4 * (argc + 1));
+    p -= 4;
+    *(uint32_t *)p = (uint32_t)argc;
+    uint32_t user_esp = (uint32_t)p;
+    uint32_t *sp = (uint32_t *)user_esp;
     *--sp = 0x23;                        /* ss (user data, RPL 3) */
-    *--sp = ELF_PROG_END;                /* esp */
+    *--sp = user_esp;                    /* esp */
     *--sp = 0x202;                       /* eflags (IF set) */
     *--sp = 0x1B;                        /* cs (user code, RPL 3) */
     *--sp = entry;                       /* eip */
@@ -109,33 +142,54 @@ void elf_run_test(void) {
     uint32_t size = (uint32_t)(elftest_blob_end - elftest_blob_start);
     uint32_t entry = elf_load(elftest_blob_start, size);
     if (!entry) return;                 /* elf_load already said why */
-    elf_run(entry);
+    char *argv[] = { "elftest" };
+    elf_run(entry, 1, argv);
 }
 
 /* load and run an ELF program stored in the filesystem. Prints a short
  * reason and returns (the task then exits) when the file is missing or
  * the image is not a valid ELF. */
-void elf_run_file(const char *name) {
+void elf_run_file(const char *name, int argc, char **argv) {
     if (elf_busy()) { puts("elf program already running\n"); return; }
     file_t *f = fs_find(name);
     if (!f) { puts("no such file\n"); return; }
     uint32_t entry = elf_load((const uint8_t *)f->data, f->size);
     if (!entry) return;                 /* elf_load already said why */
-    elf_run(entry);
+    elf_run(entry, argc, argv);
 }
 
-/* the name exec was asked for: the shell copies it here before spawning,
+/* the line exec was asked for: the shell copies it here before spawning,
  * because task_spawn takes no argument and the shell's line buffer is
  * reused as soon as the new task runs. */
-static char exec_name[NAME_LEN];
+static char exec_line[80];
 
-void elf_set_exec_name(const char *name) {
+void elf_set_exec_line(const char *line) {
     int i = 0;
-    while (name[i] && i < NAME_LEN - 1) { exec_name[i] = name[i]; i++; }
-    exec_name[i] = 0;
+    while (line[i] && i < 79) { exec_line[i] = line[i]; i++; }
+    exec_line[i] = 0;
 }
 
-/* spawnable task: run the file named by elf_set_exec_name(). */
+/* split the stored line into argv in place; returns argc. */
+static int split_line(char *line, char **argv) {
+    int argc = 0;
+    char *p = line;
+    while (*p && argc < ELF_MAX_ARGV) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        argv[argc++] = p;
+        while (*p && *p != ' ') p++;
+        if (*p) *p++ = 0;
+    }
+    while (*p == ' ') p++;
+    if (*p) puts("elf: too many args, extras ignored\n");
+    return argc;
+}
+
+/* spawnable task: split the stored exec line and run the file it names
+ * with the rest of the line as its arguments. */
 void elf_exec_task(void) {
-    elf_run_file(exec_name);
+    char *argv[ELF_MAX_ARGV];
+    int argc = split_line(exec_line, argv);
+    if (argc == 0) { puts("usage: exec <file> [args...]\n"); return; }
+    elf_run_file(argv[0], argc, argv);
 }
