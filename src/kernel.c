@@ -1,4 +1,4 @@
-/* kernel.c - BasicOS v0.17
+/* kernel.c - BasicOS v0.18
  * Entry point only: kmain and init.
  * The modular layout is now complete (part 3): keyboard in src/keyboard.c,
  * the scheduler in src/sched.c, the in-memory filesystem in src/fs.c and
@@ -9,6 +9,7 @@
  */
 #include <stdint.h>
 
+#include "ata.h"
 #include "elf.h"
 #include "fs.h"
 #include "gdt.h"
@@ -41,13 +42,19 @@ void kmain(uint32_t magic, struct mb_info *mbi) {
     kbd_init();
     heap_init();
     paging_init();
+    ata_init();
 
     for (int i = 0; i < COLS; i++) vga_at(i, 0, ' ', 0x1F);
     const char *title = " " OS_NAME " ";
     for (int i = 0; title[i]; i++) vga_at(i, 0, title[i], 0x1F);
     clear_screen();
 
-    puts(OS_NAME " v" OS_VERSION " booted.\n\n");
+    puts(OS_NAME " v" OS_VERSION " booted.\n");
+    if (ata_present()) {
+        puts("disk: "); puts(ata_model()); puts(", ");
+        put_uint(ata_sectors() / 2048); puts(" MB\n");
+    }
+    putc('\n');
 
     /* seed the filesystem with the embedded ELF test program, so
      * `exec elftest` works out of the box (binary write: the image

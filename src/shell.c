@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "ata.h"
 #include "elf.h"
 #include "fs.h"
 #include "gdt.h"
@@ -93,7 +94,10 @@ static void cmd_help(void) {
          "  crash <null|code|div|ud>   trigger a CPU exception on purpose\n"
          "  syscall           test the syscall gate from ring 3\n"
          "  elftest           run the embedded ELF test program in ring 3\n"
-         "  exec <file> [args...]  run an ELF program from the filesystem\n");
+         "  exec <file> [args...]  run an ELF program from the filesystem\n"
+         "Disk (read-only):\n"
+         "  disk                show the ATA disk, if one is attached\n"
+         "  diskread <lba>      hexdump the first 64 bytes of a sector\n");
 }
 
 /* splits "first rest" in place; returns the trimmed rest */
@@ -236,6 +240,29 @@ void shell(void) {
                 int id = task_spawn(elf_exec_task, "exec");
                 if (id < 0) puts("no free task slots\n");
                 else { puts("started task "); put_uint(id); putc('\n'); }
+            }
+        }
+        else if (!strcmp(cmd, "disk")) {
+            if (!ata_present()) puts("no disk attached\n");
+            else {
+                puts(ata_model()); putc('\n');
+                put_uint(ata_sectors()); puts(" sectors, ");
+                put_uint(ata_sectors() / 2048); puts(" MB\n");
+            }
+        }
+        else if (!strcmp(cmd, "diskread")) {
+            static uint8_t sector[ATA_SECTOR_SIZE];
+            if (!ata_present()) puts("no disk attached\n");
+            else if (!*arg) puts("usage: diskread <lba>\n");
+            else if (ata_read((uint32_t)atoi(arg), sector) < 0) puts("read failed\n");
+            else {
+                for (int i = 0; i < 64; i++) {
+                    if (i && i % 16 == 0) putc('\n');
+                    putc("0123456789ABCDEF"[sector[i] >> 4]);
+                    putc("0123456789ABCDEF"[sector[i] & 0xF]);
+                    putc(' ');
+                }
+                putc('\n');
             }
         }
         else if (!strcmp(cmd, "reboot")) reboot();

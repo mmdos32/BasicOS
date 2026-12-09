@@ -35,6 +35,9 @@ At the `basicos>` prompt, type `help` for the full command list.
 - **Memory:** a 256 KiB first-fit heap with splitting and coalescing.
 - **Filesystem:** an in-RAM filesystem with 16 files. It does not
   survive a reboot.
+- **Disk:** a read-only ATA driver (primary master, PIO, LBA28):
+  `disk` identifies the drive, `diskread <lba>` hexdumps a sector.
+  Attach one with e.g. `qemu-system-i386 -kernel kernel.elf -hda disk.img`.
 - **Clock and display:** RTC time from CMOS, a status bar with the
   time and task count, VGA text output, and COM1 serial output that
   mirrors the screen.
@@ -58,7 +61,7 @@ At the `basicos>` prompt, type `help` for the full command list.
 
 - Everything runs in ring 0: there is no user mode, syscall
   interface, or memory isolation between tasks yet.
-- There is no disk driver; storage is RAM-only.
+- The disk driver is read-only; there is no persistent filesystem yet.
 
 ## License
 
